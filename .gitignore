@@ -1,0 +1,13 @@
+## build output
+bin/
+obj/
+publish/
+build/
+dist/
+*.user
+.vs/
+
+## logs and local data of test runs (contain device names and addresses of the local network)
+log*.txt
+*.log
+settings.json
