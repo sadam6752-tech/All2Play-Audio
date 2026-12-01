@@ -19,7 +19,11 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error($"Unhandled: {e.ExceptionObject}");
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            Log.Warn($"Task: {e.Exception.GetBaseException().Message}");
+            // cancelled background loops (a session that was stopped) are normal
+            if (e.Exception.InnerExceptions.Any(x => x is not OperationCanceledException and not ObjectDisposedException))
+            {
+                Log.Warn($"Task: {e.Exception.GetBaseException().Message}");
+            }
             e.SetObserved();
         };
         return AppBuilder.Configure<App>()

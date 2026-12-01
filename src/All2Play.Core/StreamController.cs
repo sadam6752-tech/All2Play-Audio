@@ -243,8 +243,13 @@ public sealed class StreamController : IDisposable
                         Log.Warn($"{d.Name}: {e.Message}");
                         return;
                     }
-                    Log.Error($"{d.Name}: {e.Message}");
-                    Notify?.Invoke(L.ConnectFailed(d.Name), e.Message, true);
+                    string message = e.Message;
+                    if (d.Address != null && !MdnsBrowser.InLocalSubnet(d.Address))
+                    {
+                        message += $" — {L.OtherNetwork}";
+                    }
+                    Log.Error($"{d.Name}: {message}");
+                    Notify?.Invoke(L.ConnectFailed(d.Name), message, true);
                     return;
                 }
             }

@@ -19,7 +19,10 @@ public sealed class MdnsBrowser : IDisposable
 
     private readonly ConcurrentDictionary<string, AirPlayDevice> devices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, List<IPAddress>> hosts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<UdpClient> sockets = [];
+    /// <summary>One socket per local IPv4 address (queries go out there, unicast answers come back there).</summary>
+    private readonly Dictionary<IPAddress, UdpClient> perInterface = [];
+    private readonly object socketSync = new();
+    private UdpClient? shared;
     private readonly CancellationTokenSource cts = new();
     private System.Threading.Timer? timer;
     private int tick;
@@ -31,48 +34,77 @@ public sealed class MdnsBrowser : IDisposable
 
     public void Start()
     {
-        foreach (var local in LocalAddresses())
-        {
-            try
-            {
-                var s = new UdpClient(new IPEndPoint(local, 0));
-                s.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
-                s.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
-                sockets.Add(s);
-                _ = ReceiveLoop(s);
-                Log.Info($"mDNS: интерфейс {local}");
-            }
-            catch (Exception e)
-            {
-                Log.Warn($"mDNS: {local}: {e.Message}");
-            }
-        }
         try
         {
-            var shared = new UdpClient(AddressFamily.InterNetwork);
-            shared.Client.ExclusiveAddressUse = false;
-            shared.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            shared.Client.Bind(new IPEndPoint(IPAddress.Any, 5353));
-            foreach (var local in LocalAddresses())
-            {
-                try
-                {
-                    shared.JoinMulticastGroup(Group.Address, local);
-                }
-                catch
-                {
-                    // interface without multicast
-                }
-            }
-            sockets.Add(shared);
-            _ = ReceiveLoop(shared);
+            var s = new UdpClient(AddressFamily.InterNetwork);
+            s.Client.ExclusiveAddressUse = false;
+            s.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            s.Client.Bind(new IPEndPoint(IPAddress.Any, 5353));
+            shared = s;
+            _ = ReceiveLoop(s);
         }
         catch (Exception e)
         {
             Log.Info($"mDNS: порт 5353 занят, только запросы ({e.Message})");
         }
+        SyncInterfaces();
         // quick at first, then every 15 s
         timer = new System.Threading.Timer(_ => OnTimer(), null, 0, 1000);
+    }
+
+    /// <summary>
+    /// Opens sockets for new local addresses and closes those of addresses that are gone, so a laptop that changes
+    /// its network (another Wi-Fi, a cable plugged in) keeps finding devices. True when something changed.
+    /// </summary>
+    private bool SyncInterfaces()
+    {
+        var now = LocalAddresses().Distinct().ToHashSet();
+        bool changed = false;
+        lock (socketSync)
+        {
+            foreach (var gone in perInterface.Keys.Where(a => !now.Contains(a)).ToList())
+            {
+                perInterface[gone].Dispose();
+                perInterface.Remove(gone);
+                try
+                {
+                    shared?.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.DropMembership,
+                        new MulticastOption(Group.Address, gone));
+                }
+                catch
+                {
+                    // the interface is gone already
+                }
+                Log.Info($"mDNS: интерфейс {gone} больше не активен");
+                changed = true;
+            }
+            foreach (var local in now.Where(a => !perInterface.ContainsKey(a)))
+            {
+                try
+                {
+                    var s = new UdpClient(new IPEndPoint(local, 0));
+                    s.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
+                    s.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
+                    perInterface[local] = s;
+                    _ = ReceiveLoop(s);
+                    Log.Info($"mDNS: интерфейс {local}");
+                    changed = true;
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"mDNS: {local}: {e.Message}");
+                }
+                try
+                {
+                    shared?.JoinMulticastGroup(Group.Address, local);
+                }
+                catch
+                {
+                    // interface without multicast, or joined already
+                }
+            }
+        }
+        return changed;
     }
 
     /// <summary>Asks again now (when the menu opens).</summary>
@@ -81,12 +113,27 @@ public sealed class MdnsBrowser : IDisposable
     private void OnTimer()
     {
         int t = tick++;
+        if (t > 0 && t % 10 == 0 && SyncInterfaces())
+        {
+            // another network: ask quickly again, as after the start
+            subnetsTime = -1000;
+            tick = 1;
+            t = 0;
+        }
         if (t is 0 or 1 or 3 or 7 || t % 15 == 0)
         {
             Refresh();
         }
         ResolveMissing();
         Expire();
+    }
+
+    /// <summary>The address is in a subnet of this computer (devices elsewhere can be seen but not reached).</summary>
+    public static bool InLocalSubnet(IPAddress address)
+    {
+        var b = address.GetAddressBytes();
+        return b.Length == 4 && LocalSubnets().Any(s =>
+            Enumerable.Range(0, 4).All(i => (b[i] & s.Mask[i]) == (s.Address[i] & s.Mask[i])));
     }
 
     private static IEnumerable<IPAddress> LocalAddresses()
@@ -111,12 +158,13 @@ public sealed class MdnsBrowser : IDisposable
 
     private void SendQuery(byte[] query)
     {
-        foreach (var s in sockets.ToArray())
+        UdpClient[] targets;
+        lock (socketSync)
         {
-            if (s.Client.LocalEndPoint is IPEndPoint { Port: 5353 })
-            {
-                continue;
-            }
+            targets = [.. perInterface.Values];
+        }
+        foreach (var s in targets)
+        {
             try
             {
                 s.Send(query, query.Length, Group);
@@ -337,10 +385,15 @@ public sealed class MdnsBrowser : IDisposable
     {
         cts.Cancel();
         timer?.Dispose();
-        foreach (var s in sockets)
+        lock (socketSync)
         {
-            s.Dispose();
+            foreach (var s in perInterface.Values)
+            {
+                s.Dispose();
+            }
+            perInterface.Clear();
         }
+        shared?.Dispose();
     }
 }
 

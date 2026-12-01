@@ -104,6 +104,10 @@ public static class L
     // errors that reach the user
     public static string PasswordRequired(string d) => T($"Для «{d}» нужен пароль", $"„{d}“ braucht ein Passwort", $"“{d}” needs a password");
     public static string NoConnection(string ep) => T($"Нет соединения с {ep}", $"Keine Verbindung zu {ep}", $"No connection to {ep}");
+    public static string OtherNetwork => T(
+        "Устройство в другой сети, чем этот компьютер (например, гостевая сеть) — подключите компьютер к той же сети.",
+        "Das Gerät ist in einem anderen Netz als dieser Computer (z. B. Gastnetz) – den Computer mit demselben Netz verbinden.",
+        "The device is in another network than this computer (e.g. a guest network) – connect the computer to the same network.");
     public static string ConnectionClosed => T("Устройство закрыло соединение", "Das Gerät hat die Verbindung geschlossen", "The device closed the connection");
     public static string ConnectionLost(string m) => T($"Соединение потеряно: {m}", $"Verbindung verloren: {m}", $"Connection lost: {m}");
     public static string NeedsPin => T("устройство требует PIN или пароль (проверьте настройку доступа на устройстве)", "das Gerät verlangt eine PIN oder ein Passwort (Zugriffseinstellung am Gerät prüfen)", "the device asks for a PIN or password (check its access setting)");
