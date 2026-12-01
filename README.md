@@ -65,8 +65,8 @@ Click the tray icon and choose a receiver; click it again to stop. In the menu:
 - **Sound source**
   - Windows: all sound, or selected programs (programs that are playing are listed). *Output that can be
     sacrificed* is the unused output the selected programs are moved to while streaming (it is muted meanwhile).
-  - Linux: all sound, or only what goes to the output **All2Play**. Send a program there in the sound settings
-    (tab *Applications*) or in `pavucontrol`.
+  - Linux: all sound, or selected programs: tick them in the menu and while streaming they play on the output
+    **All2Play** (AirPlay only). A program can also be sent there by hand in `pavucontrol`.
 - **Settings** — mute this computer while streaming, reconnect on start, reconnect a device that stops by itself,
   start with the system, language, verbose log, open log, forget passwords.
 

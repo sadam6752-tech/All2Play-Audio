@@ -84,11 +84,11 @@ public static class L
         "Choose an unused output under “Sound source → Output that may be sacrificed”, otherwise the apps are also heard on this PC.");
 
     // Linux: the virtual output "All2Play"
-    public static string SinkOnly => T("Только то, что идёт на выход «All2Play»", "Nur was auf den Ausgang „All2Play“ geht", "Only what goes to the output “All2Play”");
+    public static string SinkOnly => T("Только выбранные программы (выход «All2Play»)", "Nur ausgewählte Programme (Ausgang „All2Play“)", "Selected programs only (output “All2Play”)");
     public static string SinkHint => T(
-        "Программу направляют на «All2Play» в настройках звука (вкладка «Приложения») или в pavucontrol — тогда её слышно только в колонках AirPlay.",
-        "Programme werden in den Toneinstellungen (Reiter „Anwendungen“) oder in pavucontrol auf „All2Play“ gelegt – dann sind sie nur über AirPlay zu hören.",
-        "Send a program to “All2Play” in the sound settings (tab “Applications”) or in pavucontrol – then it is heard on the AirPlay speakers only.");
+        "Отмеченные программы во время трансляции звучат только в AirPlay. Вручную: в pavucontrol выбрать для программы выход «All2Play».",
+        "Angehakte Programme sind während der Übertragung nur über AirPlay zu hören. Von Hand: in pavucontrol für das Programm den Ausgang „All2Play“ wählen.",
+        "Checked programs are heard on AirPlay only while streaming. By hand: choose the output “All2Play” for a program in pavucontrol.");
     public static string OpenSoundSettings => T("Открыть настройки звука", "Toneinstellungen öffnen", "Open sound settings");
     public static string MissingTools(string problem) => T(
         $"Не найден pactl/parec ({problem}). Установите: sudo apt install pulseaudio-utils",

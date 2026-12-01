@@ -28,6 +28,13 @@ public sealed class LinuxTray
     private string? defaultBefore;
     private bool shutDown;
 
+    // selected programs: moved to "All2Play" while streaming (ids of the streams we moved, to put them back)
+    private readonly HashSet<int> moved = [];
+    private System.Threading.Timer? routeTimer;
+    private volatile bool routeActive;
+    private volatile string[] routeApps = [];
+    private volatile List<Pulse.Stream> streams = [];
+
     public LinuxTray(Application app, IClassicDesktopStyleApplicationLifetime desktop)
     {
         this.desktop = desktop;
@@ -45,6 +52,7 @@ public sealed class LinuxTray
         {
             BuildMenu();
             UpdateLocalMute();
+            UpdateRouting();
         };
 
         tray = new TrayIcon
@@ -54,7 +62,11 @@ public sealed class LinuxTray
             Menu = new NativeMenu(),
             IsVisible = true,
         };
-        tray.Menu.NeedsUpdate += (_, _) => controller.Browser.Refresh();
+        tray.Menu.NeedsUpdate += (_, _) =>
+        {
+            controller.Browser.Refresh();
+            Task.Run(ApplyRouting); // also refreshes the list of playing programs
+        };
         tray.Clicked += (_, _) => ShowVolume(); // left click: the volume slider (right click: the menu)
         TrayIcon.SetIcons(app, [tray]);
         BuildMenu();
@@ -69,7 +81,72 @@ public sealed class LinuxTray
             }
             Pulse.EnsureSink();
         });
+        UpdateRouting();
+        routeTimer = new System.Threading.Timer(_ => ApplyRouting(), null, 3000, 3000);
         controller.Start();
+    }
+
+    /// <summary>What the routing timer works with (read off the UI thread).</summary>
+    private void UpdateRouting()
+    {
+        routeApps = [.. settings.SourceApps];
+        routeActive = settings.SourceMode == "apps" && controller.IsStreaming && !shutDown;
+        Task.Run(ApplyRouting);
+    }
+
+    /// <summary>
+    /// Every 3 s: the streams of the selected programs go to "All2Play" while streaming in the "apps" mode, and come
+    /// back to the default output afterwards (only those this program moved; ones moved by hand stay).
+    /// </summary>
+    private void ApplyRouting()
+    {
+        lock (pulseSync)
+        {
+            var now = Pulse.Streams();
+            bool listChanged = !now.Select(s => s.Binary).ToHashSet().SetEquals(streams.Select(s => s.Binary));
+            streams = now;
+            if (listChanged)
+            {
+                Dispatcher.UIThread.Post(BuildMenu);
+            }
+            var sink = Pulse.SinkIndex(Pulse.SinkName);
+            if (sink == null)
+            {
+                return;
+            }
+            var apps = new HashSet<string>(routeApps, StringComparer.OrdinalIgnoreCase);
+            foreach (var s in now)
+            {
+                bool want = routeActive && apps.Contains(s.Binary);
+                if (want && s.Sink != sink)
+                {
+                    Pulse.MoveStream(s.Id, Pulse.SinkName);
+                    moved.Add(s.Id);
+                    Log.Info($"Программа «{s.Title}» ({s.Binary}) → All2Play");
+                }
+                else if (!want && moved.Contains(s.Id))
+                {
+                    Pulse.MoveStream(s.Id, defaultBefore ?? "@DEFAULT_SINK@");
+                    moved.Remove(s.Id);
+                    Log.Info($"Программа «{s.Title}» ({s.Binary}) снова на выходе по умолчанию");
+                }
+            }
+            moved.IntersectWith(now.Select(s => s.Id));
+        }
+    }
+
+    private void ToggleApp(string binary)
+    {
+        if (settings.SourceApps.RemoveAll(x => x.Equals(binary, StringComparison.OrdinalIgnoreCase)) == 0)
+        {
+            settings.SourceApps.Add(binary);
+            settings.SourceMode = "apps"; // choosing a program means: only the programs
+        }
+        settings.Save();
+        Log.Info($"Программы для AirPlay: {string.Join(", ", settings.SourceApps)}");
+        UpdateLocalMute();
+        UpdateRouting();
+        BuildMenu();
     }
 
     /// <summary>A desktop notification (notify-send, part of every Mint / Ubuntu desktop).</summary>
@@ -179,12 +256,35 @@ public sealed class LinuxTray
         menu.Add(Sub(settings.Volume == 0 ? L.VolumeOff : L.Volume(settings.Volume), [.. volume]));
 
         bool sinkMode = settings.SourceMode == "apps";
-        menu.Add(Sub(L.SoundSource,
+        var sourceItems = new List<NativeMenuItemBase>
+        {
             Item(L.AllSound, () => SetSourceMode("all"), check: !sinkMode, radio: true),
             Item(L.SinkOnly, () => SetSourceMode("apps"), check: sinkMode, radio: true),
             new NativeMenuItemSeparator(),
-            Item(L.SinkHint, enabled: false),
-            Item(L.OpenSoundSettings, () => Open(["pavucontrol"], ["cinnamon-settings", "sound"], ["gnome-control-center", "sound"]))));
+            Item(L.AppsHeader, enabled: false),
+        };
+        // programs that play now, and the ones chosen before
+        var playing = streams;
+        var names = playing.Select(s => s.Binary)
+            .Concat(settings.SourceApps)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (names.Count == 0)
+        {
+            sourceItems.Add(Item(L.NoApps, enabled: false));
+        }
+        foreach (var name in names)
+        {
+            var title = playing.FirstOrDefault(s => s.Binary.Equals(name, StringComparison.OrdinalIgnoreCase)).Title ?? name;
+            var binary = name;
+            sourceItems.Add(Item(title.Equals(name, StringComparison.OrdinalIgnoreCase) ? name : $"{title}  ({name})",
+                () => ToggleApp(binary), check: settings.SourceApps.Contains(name, StringComparer.OrdinalIgnoreCase)));
+        }
+        sourceItems.Add(new NativeMenuItemSeparator());
+        sourceItems.Add(Item(L.SinkHint, enabled: false));
+        sourceItems.Add(Item(L.OpenSoundSettings, () => Open(["pavucontrol"], ["cinnamon-settings", "sound"], ["gnome-control-center", "sound"])));
+        menu.Add(Sub(L.SoundSource, [.. sourceItems]));
 
         var language = Sub(L.Language, [.. L.Languages.Select(code => (NativeMenuItemBase)Item(L.LanguageName(code), () =>
         {
@@ -257,6 +357,7 @@ public sealed class LinuxTray
         settings.Save();
         Log.Info($"Источник: {(mode == "apps" ? "выход All2Play" : "весь звук")}");
         UpdateLocalMute(); // the parec watcher follows within 2 s
+        UpdateRouting();
         BuildMenu();
     }
 
@@ -309,6 +410,9 @@ public sealed class LinuxTray
         }
         shutDown = true;
         tray.IsVisible = false;
+        routeTimer?.Dispose();
+        routeActive = false;
+        ApplyRouting(); // the selected programs back to the normal output
         controller.Dispose();
         lock (pulseSync)
         {
