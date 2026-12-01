@@ -31,6 +31,7 @@ public sealed class LinuxTray
     // selected programs: moved to "All2Play" while streaming (ids of the streams we moved, to put them back)
     private readonly HashSet<int> moved = [];
     private System.Threading.Timer? routeTimer;
+    private readonly CancellationTokenSource subscription = new();
     private volatile bool routeActive;
     private volatile string[] routeApps = [];
     private volatile List<Pulse.Stream> streams = [];
@@ -83,6 +84,7 @@ public sealed class LinuxTray
         });
         UpdateRouting();
         routeTimer = new System.Threading.Timer(_ => ApplyRouting(), null, 3000, 3000);
+        Pulse.Subscribe(() => Task.Run(ApplyRouting), subscription.Token);
         controller.Start();
     }
 
@@ -411,6 +413,7 @@ public sealed class LinuxTray
         shutDown = true;
         tray.IsVisible = false;
         routeTimer?.Dispose();
+        subscription.Cancel();
         routeActive = false;
         ApplyRouting(); // the selected programs back to the normal output
         controller.Dispose();

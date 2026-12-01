@@ -120,18 +120,25 @@ public static class Pulse
         {
             return list;
         }
-        int id = -1, sink = -1;
+        int id = -1, sink = -1, pid = 0;
         string title = "", binary = "";
         void Flush()
         {
-            if (id >= 0)
+            if (id < 0)
             {
-                string key = binary.Length > 0 ? binary : title;
-                if (key.Length > 0)
-                {
-                    list.Add(new Stream(id, sink, title.Length > 0 ? title : key, key));
-                }
+                return;
             }
+            // the process that really plays: Telegram plays through an embedded VLC and reports itself as "vlc"
+            string? exe = ExeName(pid);
+            string key = exe ?? (binary.Length > 0 ? binary : title);
+            if (key.Length == 0)
+            {
+                return;
+            }
+            string shown = title.Length == 0 ? key
+                : exe != null && !exe.Equals(binary, StringComparison.OrdinalIgnoreCase) ? $"{Capitalize(exe)} — {title}"
+                : title;
+            list.Add(new Stream(id, sink, shown, key));
         }
         foreach (var raw in output.Split('\n'))
         {
@@ -141,6 +148,7 @@ public static class Pulse
                 Flush();
                 id = int.TryParse(line["Sink Input #".Length..], out int n) ? n : -1;
                 sink = -1;
+                pid = 0;
                 title = binary = "";
             }
             else if (line.StartsWith("Sink:"))
@@ -155,12 +163,103 @@ public static class Pulse
             {
                 binary = Unquote(line["application.process.binary = ".Length..]);
             }
+            else if (line.StartsWith("application.process.id = ") && pid == 0)
+            {
+                int.TryParse(Unquote(line["application.process.id = ".Length..]), out pid);
+            }
+            else if (line.StartsWith("pipewire.sec.pid = "))
+            {
+                // PipeWire's own view of the process (right also for Flatpak apps, whose own id is of their sandbox)
+                if (int.TryParse(Unquote(line["pipewire.sec.pid = ".Length..]), out int secPid) && secPid > 0)
+                {
+                    pid = secPid;
+                }
+            }
         }
         Flush();
         return list;
     }
 
     private static string Unquote(string s) => s.Trim().Trim('"');
+
+    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    /// <summary>File name of the program of a process (/proc/PID/exe), e.g. "Telegram"; null when not readable.</summary>
+    private static string? ExeName(int pid)
+    {
+        if (pid <= 0)
+        {
+            return null;
+        }
+        try
+        {
+            var target = new FileInfo($"/proc/{pid}/exe").LinkTarget;
+            if (string.IsNullOrEmpty(target))
+            {
+                return null;
+            }
+            target = target.Replace(" (deleted)", "");
+            var name = Path.GetFileName(target);
+            return name.Length > 0 ? name : null;
+        }
+        catch
+        {
+            return null; // another user's process, or not Linux
+        }
+    }
+
+    /// <summary>
+    /// "pactl subscribe": calls back at once when a playing stream appears, so a new stream of a selected program is
+    /// moved before much of it was heard on the computer. Restarts itself if the sound server restarts.
+    /// </summary>
+    public static void Subscribe(Action onNewStream, CancellationToken stop)
+    {
+        new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("pactl", "subscribe")
+                    {
+                        RedirectStandardOutput = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+                    psi.Environment["LC_ALL"] = "C";
+                    using var p = Process.Start(psi)!;
+                    using var reg = stop.Register(() =>
+                    {
+                        try
+                        {
+                            p.Kill();
+                        }
+                        catch
+                        {
+                            // gone
+                        }
+                    });
+                    string? line;
+                    while ((line = p.StandardOutput.ReadLine()) != null)
+                    {
+                        if (line.Contains("'new' on sink-input"))
+                        {
+                            onNewStream();
+                        }
+                    }
+                }
+                catch
+                {
+                    // pactl missing: the 3 s timer still does the work
+                    return;
+                }
+                if (!stop.IsCancellationRequested)
+                {
+                    Thread.Sleep(2000);
+                }
+            }
+        }) { IsBackground = true, Name = "pactl subscribe" }.Start();
+    }
 
     public static void MoveStream(int id, string sink) => Run("pactl", $"move-sink-input {id} {sink}");
 
