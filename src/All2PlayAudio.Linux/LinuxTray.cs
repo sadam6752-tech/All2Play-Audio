@@ -55,6 +55,7 @@ public sealed class LinuxTray
             IsVisible = true,
         };
         tray.Menu.NeedsUpdate += (_, _) => controller.Browser.Refresh();
+        tray.Clicked += (_, _) => ShowVolume(); // left click: the volume slider (right click: the menu)
         TrayIcon.SetIcons(app, [tray]);
         BuildMenu();
 
@@ -168,8 +169,8 @@ public sealed class LinuxTray
         }
         menu.Add(new NativeMenuItemSeparator());
 
-        // volume: steps instead of a slider (a tray menu has no sliders on Linux)
-        var volume = new List<NativeMenuItemBase>();
+        // volume: a slider in a small window (a Linux tray menu cannot hold one), or steps of 10 %
+        var volume = new List<NativeMenuItemBase> { Item(L.VolumeSlider, ShowVolume), new NativeMenuItemSeparator() };
         for (int v = 100; v >= 0; v -= 10)
         {
             int value = v;
@@ -241,6 +242,8 @@ public sealed class LinuxTray
         after?.Invoke();
         BuildMenu();
     }
+
+    private void ShowVolume() => VolumeWindow.Show(settings.Volume, SetVolume);
 
     private void SetVolume(int v)
     {
@@ -321,35 +324,42 @@ public sealed class LinuxTray
 
     // ------------------------------------------------------------------ icon
 
-    /// <summary>The tray glyph (screen with a triangle), drawn at runtime: grey when idle, blue while streaming.</summary>
+    /// <summary>
+    /// The tray glyph (a speaker with two sound waves, as in tools/make-icon.ps1), drawn at runtime: grey when idle,
+    /// blue while streaming.
+    /// </summary>
     private static WindowIcon MakeIcon(Color color)
     {
         using var bitmap = new RenderTargetBitmap(new PixelSize(64, 64), new Vector(96, 96));
         using (var ctx = bitmap.CreateDrawingContext())
         {
             var brush = new SolidColorBrush(color);
-            var pen = new Pen(brush, 6, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-            var screen = new StreamGeometry();
-            using (var g = screen.Open())
+            var speaker = new StreamGeometry();
+            using (var g = speaker.Open())
             {
-                g.BeginFigure(new Point(20, 46), false);
-                g.LineTo(new Point(8, 46));
-                g.LineTo(new Point(8, 8));
-                g.LineTo(new Point(56, 8));
-                g.LineTo(new Point(56, 46));
-                g.LineTo(new Point(44, 46));
-                g.EndFigure(false);
-            }
-            ctx.DrawGeometry(null, pen, screen);
-            var triangle = new StreamGeometry();
-            using (var g = triangle.Open())
-            {
-                g.BeginFigure(new Point(32, 34), true);
-                g.LineTo(new Point(50, 60));
-                g.LineTo(new Point(14, 60));
+                g.BeginFigure(new Point(4, 22), true);
+                g.LineTo(new Point(18, 22));
+                g.LineTo(new Point(34, 8));
+                g.LineTo(new Point(34, 56));
+                g.LineTo(new Point(18, 42));
+                g.LineTo(new Point(4, 42));
                 g.EndFigure(true);
             }
-            ctx.DrawGeometry(brush, null, triangle);
+            ctx.DrawGeometry(brush, null, speaker);
+            // two waves around (34,32), from -50° to +50°
+            var pen = new Pen(brush, 6, lineCap: PenLineCap.Round);
+            foreach (double r in new[] { 12.0, 22.0 })
+            {
+                double a = 50 * Math.PI / 180;
+                var wave = new StreamGeometry();
+                using (var g = wave.Open())
+                {
+                    g.BeginFigure(new Point(34 + r * Math.Cos(a), 32 - r * Math.Sin(a)), false);
+                    g.ArcTo(new Point(34 + r * Math.Cos(a), 32 + r * Math.Sin(a)), new Size(r, r), 0, false, SweepDirection.Clockwise);
+                    g.EndFigure(false);
+                }
+                ctx.DrawGeometry(null, pen, wave);
+            }
         }
         var stream = new MemoryStream();
         bitmap.Save(stream);

@@ -40,6 +40,7 @@ public static class L
     public static string Connecting => T("подключение…", "verbinde…", "connecting…");
     public static string VolumeOff => T("Громкость AirPlay: выкл.", "AirPlay-Lautstärke: aus", "AirPlay volume: off");
     public static string Volume(int v) => T($"Громкость AirPlay: {v}%", $"AirPlay-Lautstärke: {v} %", $"AirPlay volume: {v}%");
+    public static string VolumeSlider => T("Ползунок громкости…", "Lautstärkeregler…", "Volume slider…");
     public static string Settings => T("Настройки", "Einstellungen", "Settings");
     public static string MuteLocal => T("Выключать звук компьютера во время трансляции", "PC-Ton während der Übertragung stummschalten", "Mute this PC while streaming");
     public static string Reconnect => T("Подключаться к последним устройствам при запуске", "Beim Start mit den letzten Geräten verbinden", "Reconnect to the last devices on start");

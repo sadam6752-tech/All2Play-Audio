@@ -3,7 +3,10 @@ using System.Runtime.InteropServices;
 
 namespace All2PlayAudio.Ui;
 
-/// <summary>The AirPlay glyph (screen with a triangle), drawn at runtime: grey when idle, blue while streaming.</summary>
+/// <summary>
+/// The tray glyph (a speaker with two sound waves, as in tools\make-icon.ps1), drawn at runtime: grey when idle,
+/// blue while streaming.
+/// </summary>
 public static class TrayIcons
 {
     [DllImport("user32.dll")]
@@ -17,15 +20,12 @@ public static class TrayIcons
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
-            using var pen = new Pen(color, 3f) { LineJoin = LineJoin.Round };
-            // screen: open at the bottom middle
-            var points = new[]
-            {
-                new PointF(10, 23), new PointF(4, 23), new PointF(4, 4), new PointF(28, 4), new PointF(28, 23), new PointF(22, 23),
-            };
-            g.DrawLines(pen, points);
             using var brush = new SolidBrush(color);
-            g.FillPolygon(brush, [new PointF(16, 17), new PointF(25, 30), new PointF(7, 30)]);
+            g.FillRectangle(brush, 2, 11, 7, 10);
+            g.FillPolygon(brush, [new PointF(9, 11), new PointF(17, 4), new PointF(17, 28), new PointF(9, 21)]);
+            using var pen = new Pen(color, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(pen, 11, 10, 12, 12, -50, 100);
+            g.DrawArc(pen, 6, 5, 22, 22, -50, 100);
         }
         IntPtr h = bmp.GetHicon();
         var icon = (Icon)Icon.FromHandle(h).Clone();
