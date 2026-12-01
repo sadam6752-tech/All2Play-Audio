@@ -9,11 +9,20 @@ dest="$HOME/.local/opt/all2play-audio"
 icons="$HOME/.local/share/icons/hicolor/256x256/apps"
 apps="$HOME/.local/share/applications"
 
-pkill -x all2play-audio 2>/dev/null || true
+# a running copy is asked to end (it puts the sound outputs back), and waited for up to 5 s
+if pkill -x all2play-audio 2>/dev/null; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -x all2play-audio >/dev/null 2>&1 || break
+        sleep 0.5
+    done
+    pkill -9 -x all2play-audio 2>/dev/null || true
+fi
 mkdir -p "$dest" "$icons" "$apps" "$HOME/.local/bin"
 
-cp "$here/all2play-audio" "$dest/"
-chmod 755 "$dest/all2play-audio"
+# copy beside it and rename: works even while the old file is still in use ("Text file busy")
+cp "$here/all2play-audio" "$dest/all2play-audio.new"
+chmod 755 "$dest/all2play-audio.new"
+mv -f "$dest/all2play-audio.new" "$dest/all2play-audio"
 for f in README.md README.ru.md LICENSE THIRD-PARTY-NOTICES.md uninstall.sh; do
     [ -f "$here/$f" ] && cp "$here/$f" "$dest/"
 done
