@@ -438,6 +438,8 @@ public sealed class SwitchableSource : IPcmSource
 
     public void Read(short[] pcm) => current.Read(pcm);
 
+    public string Status() => UsesApps ? apps.Status() : "весь звук";
+
     public void Dispose()
     {
         all.Dispose();

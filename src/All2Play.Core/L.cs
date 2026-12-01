@@ -32,7 +32,7 @@ public static class L
         "ru" => "Русский",
         "de" => "Deutsch",
         "en" => "English",
-        _ => T("Как в Windows", "Wie Windows", "Same as Windows"),
+        _ => T("Как в системе", "Wie im System", "System language"),
     };
 
     public static string Devices => T("AirPlay-устройства", "AirPlay-Geräte", "AirPlay devices");
@@ -45,7 +45,9 @@ public static class L
     public static string Reconnect => T("Подключаться к последним устройствам при запуске", "Beim Start mit den letzten Geräten verbinden", "Reconnect to the last devices on start");
     public static string AutoResume => T("Переподключать устройство, если оно само остановилось", "Gerät neu verbinden, wenn es von selbst stoppt", "Reconnect a device that stops by itself");
     public static string Version(string v) => T($"Версия {v}", $"Version {v}", $"Version {v}");
-    public static string Autostart => T("Запускать вместе с Windows", "Mit Windows starten", "Start with Windows");
+    public static string Autostart => OperatingSystem.IsWindows()
+        ? T("Запускать вместе с Windows", "Mit Windows starten", "Start with Windows")
+        : T("Запускать при входе в систему", "Bei der Anmeldung starten", "Start at login");
     public static string VerboseLog => T("Подробный журнал", "Ausführliches Protokoll", "Verbose log");
     public static string OpenLog => T("Открыть журнал", "Protokoll öffnen", "Open log");
     public static string ForgetPasswords => T("Забыть сохранённые пароли", "Gespeicherte Passwörter vergessen", "Forget saved passwords");
@@ -79,6 +81,18 @@ public static class L
         "Выберите в «Источник звука → Выход, которым можно пожертвовать» неиспользуемый выход — иначе приложения будут звучать и на компьютере.",
         "Unter „Tonquelle → Ausgang, der geopfert werden darf“ einen unbenutzten Ausgang wählen – sonst sind die Apps auch am PC zu hören.",
         "Choose an unused output under “Sound source → Output that may be sacrificed”, otherwise the apps are also heard on this PC.");
+
+    // Linux: the virtual output "All2Play"
+    public static string SinkOnly => T("Только то, что идёт на выход «All2Play»", "Nur was auf den Ausgang „All2Play“ geht", "Only what goes to the output “All2Play”");
+    public static string SinkHint => T(
+        "Программу направляют на «All2Play» в настройках звука (вкладка «Приложения») или в pavucontrol — тогда её слышно только в колонках AirPlay.",
+        "Programme werden in den Toneinstellungen (Reiter „Anwendungen“) oder in pavucontrol auf „All2Play“ gelegt – dann sind sie nur über AirPlay zu hören.",
+        "Send a program to “All2Play” in the sound settings (tab “Applications”) or in pavucontrol – then it is heard on the AirPlay speakers only.");
+    public static string OpenSoundSettings => T("Открыть настройки звука", "Toneinstellungen öffnen", "Open sound settings");
+    public static string MissingTools(string problem) => T(
+        $"Не найден pactl/parec ({problem}). Установите: sudo apt install pulseaudio-utils",
+        $"pactl/parec nicht gefunden ({problem}). Installieren: sudo apt install pulseaudio-utils",
+        $"pactl/parec not found ({problem}). Install: sudo apt install pulseaudio-utils");
 
     // password dialog
     public static string PasswordTitle => T("AirPlay — пароль", "AirPlay – Passwort", "AirPlay – password");

@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $env:PATH = "C:\Program Files\dotnet;$env:PATH"
 
-[xml]$proj = Get-Content (Join-Path $root 'src\All2PlayAudio\All2PlayAudio.csproj')
-$version = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+[xml]$props = Get-Content (Join-Path $root 'src\Directory.Build.props')
+$version = $props.Project.PropertyGroup.Version
 
 Write-Host "Publish $version…"
 dotnet publish (Join-Path $root 'src\All2PlayAudio') -c Release -r win-x64 --self-contained true `

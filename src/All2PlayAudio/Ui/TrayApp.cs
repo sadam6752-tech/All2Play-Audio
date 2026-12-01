@@ -2,12 +2,14 @@
 using System.Reflection;
 using All2PlayAudio.Audio;
 using All2PlayAudio.Discovery;
-using All2PlayAudio.Raop;
 using NAudio.CoreAudioApi;
 
 namespace All2PlayAudio.Ui;
 
-/// <summary>The tray icon with its menu: AirPlay devices of the network, volume and options.</summary>
+/// <summary>
+/// The Windows tray icon with its menu: AirPlay devices of the network, volume, sound source and options. Devices and
+/// connections are handled by <see cref="StreamController"/>.
+/// </summary>
 public sealed class TrayApp : ApplicationContext
 {
     private static readonly Color IdleColor = Color.FromArgb(120, 120, 120);
@@ -17,27 +19,18 @@ public sealed class TrayApp : ApplicationContext
     private readonly Control marshal = new();
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu = new();
-    private readonly MdnsBrowser browser = new();
     private readonly SwitchableSource source = new(new LoopbackSource(), new AppsSource());
-    private readonly Streamer streamer;
-    private readonly Dictionary<string, RaopSession> active = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> connecting = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> autoTried = new(StringComparer.OrdinalIgnoreCase);
+    private readonly StreamController controller;
     private readonly Icon idleIcon = TrayIcons.Create(IdleColor);
     private readonly Icon activeIcon = TrayIcons.Create(ActiveColor);
     private readonly ToolStripSeparator devicesEnd = new();
     private readonly TrackBar volumeBar;
     private readonly ToolStripLabel volumeLabel = new();
     private readonly System.Windows.Forms.Timer volumeDebounce = new() { Interval = 250 };
-    private readonly DateTime started = DateTime.Now;
     private bool? mutedBefore;
-    private readonly HashSet<string> resuming = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> lastResume = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Version without the build hash ("0.3.4", not "0.3.4+abc…").</summary>
-    public static string AppVersion => Application.ProductVersion.Split('+')[0];
-
-    public const string AppTitle = "All2Play Audio";
+    private static string AppTitle => StreamController.AppTitle;
+    private static string AppVersion => StreamController.AppVersion;
 
     public TrayApp()
     {
@@ -45,16 +38,16 @@ public sealed class TrayApp : ApplicationContext
         L.Set(settings.Language);
         Log.Info($"{AppTitle} {AppVersion} запущен");
         _ = marshal.Handle; // a real window, so BeginInvoke reaches the UI thread (CreateControl does nothing for a hidden control)
-        streamer = new Streamer(source);
-        RaopSession.RememberAirPlay2(settings.AirPlay2Devices);
-        RaopSession.AirPlay2Learned += instance => OnUi(() =>
+        controller = new StreamController(settings, source, OnUi)
         {
-            if (!settings.AirPlay2Devices.Contains(instance, StringComparer.OrdinalIgnoreCase))
-            {
-                settings.AirPlay2Devices.Add(instance);
-                settings.Save();
-            }
-        });
+            Notify = (title, text, error) => Balloon(title, text, error ? ToolTipIcon.Error : ToolTipIcon.Warning),
+            AskPassword = AskPassword,
+        };
+        controller.Changed += () =>
+        {
+            RebuildDevices();
+            UpdateLocalMute();
+        };
         source.Apps.Configure(settings.SourceApps, settings.SilentDevice);
         source.Use(settings.SourceMode == "apps");
         var leftover = settings.SourceApps.ToList();
@@ -75,26 +68,21 @@ public sealed class TrayApp : ApplicationContext
         volumeDebounce.Tick += (_, _) =>
         {
             volumeDebounce.Stop();
-            settings.Save();
-            int v = settings.Volume;
-            foreach (var s in active.Values.ToList())
-            {
-                Task.Run(() => s.SetVolume(v));
-            }
+            controller.SetVolume(settings.Volume);
         };
         UpdateVolumeLabel();
 
         BuildMenu();
         menu.Opening += (_, _) =>
         {
-            browser.Refresh();
+            controller.Browser.Refresh();
             RebuildDevices();
         };
 
         tray = new NotifyIcon
         {
             Icon = idleIcon,
-            Text = $"{AppTitle} {AppVersion}",
+            Text = controller.Tooltip,
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -109,12 +97,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Opened += (_, _) => Log.Debug("Меню открыто");
         menu.Closed += (_, e) => Log.Debug($"Меню закрыто ({e.CloseReason})");
 
-        browser.Changed += () => OnUi(() =>
-        {
-            RebuildDevices();
-            AutoReconnect();
-        });
-        browser.Start();
+        controller.Start();
     }
 
     private void OnUi(Action a)
@@ -131,6 +114,13 @@ public sealed class TrayApp : ApplicationContext
         {
             a();
         }
+    }
+
+    private Task<(string Password, bool Remember)?> AskPassword(string deviceName)
+    {
+        using var form = new PasswordForm(deviceName);
+        (string, bool)? answer = form.ShowDialog() == DialogResult.OK ? (form.Password, form.Remember) : null;
+        return Task.FromResult(answer);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -346,7 +336,7 @@ public sealed class TrayApp : ApplicationContext
             settings.Save();
         });
         menu.Items.Add(settingsMenu);
-        menu.Items.Add(L.StopAll, null, (_, _) => StopAll());
+        menu.Items.Add(L.StopAll, null, (_, _) => controller.StopAll());
         menu.Items.Add(L.Exit, null, (_, _) => Exit());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripLabel($"{AppTitle} · {L.Version(AppVersion)}") { Enabled = false });
@@ -360,12 +350,16 @@ public sealed class TrayApp : ApplicationContext
             marshal.BeginInvoke(RebuildDevices); // the menu belongs to the UI thread
             return;
         }
+        if (controller == null)
+        {
+            return; // menu built before the controller exists
+        }
         int end = menu.Items.IndexOf(devicesEnd);
         for (int i = end - 1; i >= 1; i--)
         {
             menu.Items.RemoveAt(i);
         }
-        var devices = browser.Devices;
+        var devices = controller.Devices;
         int insert = 1;
         if (devices.Count == 0)
         {
@@ -373,24 +367,23 @@ public sealed class TrayApp : ApplicationContext
         }
         foreach (var d in devices)
         {
-            bool on = active.ContainsKey(d.Instance);
-            bool busy = connecting.Contains(d.Instance);
+            bool busy = controller.IsConnecting(d.Instance);
             var item = new ToolStripMenuItem(busy ? $"{d.Name}  ({L.Connecting})" : d.Name)
             {
-                Checked = on,
+                Checked = controller.IsActive(d.Instance),
                 Enabled = !busy,
                 ToolTipText = $"{d.Address}:{d.Port}  {d.Model}",
             };
             var device = d;
-            item.Click += (_, _) => Toggle(device);
+            item.Click += (_, _) => controller.Toggle(device);
             menu.Items.Insert(insert++, item);
         }
         // devices that stream but dropped out of discovery
-        foreach (var s in active.Values.Where(s => devices.All(d => !d.Instance.Equals(s.Device.Instance, StringComparison.OrdinalIgnoreCase))))
+        foreach (var d in controller.ActiveDevices.Where(a => devices.All(d => !d.Instance.Equals(a.Instance, StringComparison.OrdinalIgnoreCase))))
         {
-            var session = s;
-            var item = new ToolStripMenuItem(s.Device.Name) { Checked = true };
-            item.Click += (_, _) => Toggle(session.Device);
+            var device = d;
+            var item = new ToolStripMenuItem(d.Name) { Checked = true };
+            item.Click += (_, _) => controller.Toggle(device);
             menu.Items.Insert(insert++, item);
         }
         UpdateTray();
@@ -402,196 +395,15 @@ public sealed class TrayApp : ApplicationContext
         {
             return; // menu built before the icon exists
         }
-        tray.Icon = active.Count > 0 ? activeIcon : idleIcon;
-        var text = active.Count > 0 ? "AirPlay → " + string.Join(", ", active.Values.Select(s => s.Device.Name)) : $"{AppTitle} {AppVersion}";
+        tray.Icon = controller.IsStreaming ? activeIcon : idleIcon;
+        var text = controller.Tooltip;
         tray.Text = text.Length > 127 ? text[..127] : text;
-    }
-
-    private void Toggle(AirPlayDevice d)
-    {
-        if (active.Remove(d.Instance, out var s))
-        {
-            streamer.Remove(s);
-            settings.LastDevices.Remove(d.Instance);
-            settings.Save();
-            Task.Run(s.Stop);
-            Log.Info($"Остановлено: {d.Name}");
-            AfterChange();
-        }
-        else
-        {
-            _ = Connect(d, interactive: true);
-        }
-    }
-
-    /// <summary>
-    /// An AirPlay 2 device can stop playing by itself and say so with a remote command (the JBL BAR 800MK2 sends
-    /// "pbpr"/"pbal" after some minutes and goes quiet while the connection stays up). A fresh session brings it back.
-    /// </summary>
-    private void OnRemoteCommand(RaopSession s, string command) => OnUi(() =>
-    {
-        if (command is "nitm" or "pitm" || !settings.AutoResume)
-        {
-            return; // next / previous track: nothing stopped
-        }
-        var d = s.Device;
-        if (!active.TryGetValue(d.Instance, out var current) || current != s || resuming.Contains(d.Instance))
-        {
-            return;
-        }
-        if (lastResume.TryGetValue(d.Instance, out var last) && DateTime.Now - last < TimeSpan.FromSeconds(60))
-        {
-            Log.Info($"{d.Name}: команда «{command}», переподключение было меньше минуты назад — пропускаю");
-            return;
-        }
-        lastResume[d.Instance] = DateTime.Now;
-        Log.Info($"{d.Name}: устройство остановилось само (команда «{command}»), переподключаю");
-        resuming.Add(d.Instance);
-        active.Remove(d.Instance);
-        streamer.Remove(s);
-        Task.Run(s.Stop);
-        RebuildDevices();
-        _ = Resume(d);
-    });
-
-    private async Task Resume(AirPlayDevice d)
-    {
-        try
-        {
-            foreach (int wait in new[] { 3, 5, 10, 20, 30 })
-            {
-                await Task.Delay(TimeSpan.FromSeconds(wait));
-                if (active.ContainsKey(d.Instance) || !settings.LastDevices.Contains(d.Instance))
-                {
-                    return; // connected by hand meanwhile, or stopped by the user
-                }
-                var fresh = browser.Devices.FirstOrDefault(x => x.Instance.Equals(d.Instance, StringComparison.OrdinalIgnoreCase)) ?? d;
-                await Connect(fresh, interactive: false, quiet: true);
-                if (active.ContainsKey(d.Instance))
-                {
-                    Log.Info($"{d.Name}: снова играет");
-                    return;
-                }
-            }
-            Log.Warn($"{d.Name}: переподключиться не удалось");
-            Balloon(L.Disconnected(d.Name), "", ToolTipIcon.Warning);
-        }
-        finally
-        {
-            resuming.Remove(d.Instance);
-            AfterChange();
-        }
-    }
-
-    private async Task Connect(AirPlayDevice d, bool interactive, bool quiet = false)
-    {
-        if (connecting.Contains(d.Instance) || active.ContainsKey(d.Instance))
-        {
-            return;
-        }
-        connecting.Add(d.Instance);
-        RebuildDevices();
-        streamer.EnsureRunning();
-        string? password = settings.GetPassword(d.Instance);
-        try
-        {
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                var s = new RaopSession(d);
-                try
-                {
-                    int volume = settings.Volume;
-                    await Task.Run(() => s.Connect(streamer.NextRtp, volume, password));
-                    s.Failed += OnSessionFailed;
-                    s.RemoteCommand += OnRemoteCommand;
-                    active[d.Instance] = s;
-                    streamer.Add(s);
-                    if (!settings.LastDevices.Contains(d.Instance))
-                    {
-                        settings.LastDevices.Add(d.Instance);
-                        settings.Save();
-                    }
-                    return;
-                }
-                catch (PasswordRequiredException)
-                {
-                    s.Dispose();
-                    if (!interactive)
-                    {
-                        Balloon(d.Name, L.NeedsPasswordHint, ToolTipIcon.Warning);
-                        return;
-                    }
-                    using var form = new PasswordForm(d.Name);
-                    if (form.ShowDialog() != DialogResult.OK)
-                    {
-                        return;
-                    }
-                    password = form.Password;
-                    if (form.Remember)
-                    {
-                        settings.SetPassword(d.Instance, password);
-                    }
-                }
-                catch (Exception e)
-                {
-                    s.Dispose();
-                    if (quiet)
-                    {
-                        Log.Warn($"{d.Name}: {e.Message}");
-                        return;
-                    }
-                    Log.Error($"{d.Name}: {e.Message}");
-                    Balloon(L.ConnectFailed(d.Name), e.Message, ToolTipIcon.Error);
-                    return;
-                }
-            }
-        }
-        finally
-        {
-            connecting.Remove(d.Instance);
-            AfterChange();
-        }
-    }
-
-    private void OnSessionFailed(RaopSession s, string message) => OnUi(() =>
-    {
-        if (active.TryGetValue(s.Device.Instance, out var current) && current == s)
-        {
-            active.Remove(s.Device.Instance);
-            streamer.Remove(s);
-            Task.Run(s.Dispose);
-            Balloon(L.Disconnected(s.Device.Name), message, ToolTipIcon.Warning);
-            AfterChange();
-        }
-    });
-
-    private void AfterChange()
-    {
-        streamer.StopIfIdle(connecting.Count > 0 || resuming.Count > 0);
-        UpdateLocalMute();
-        RebuildDevices();
-    }
-
-    private void AutoReconnect()
-    {
-        if (!settings.Reconnect || DateTime.Now - started > TimeSpan.FromMinutes(3))
-        {
-            return;
-        }
-        foreach (var d in browser.Devices)
-        {
-            if (settings.LastDevices.Contains(d.Instance) && autoTried.Add(d.Instance))
-            {
-                Log.Info($"Автоподключение: {d.Name}");
-                _ = Connect(d, interactive: false);
-            }
-        }
     }
 
     /// <summary>Mutes the default output device while streaming (and restores it after).</summary>
     private void UpdateLocalMute()
     {
-        bool want = settings.MuteLocal && active.Count > 0;
+        bool want = settings.MuteLocal && controller.IsStreaming;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -613,19 +425,6 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
-    private void StopAll()
-    {
-        foreach (var s in active.Values.ToList())
-        {
-            streamer.Remove(s);
-            Task.Run(s.Stop);
-        }
-        active.Clear();
-        settings.LastDevices.Clear();
-        settings.Save();
-        AfterChange();
-    }
-
     private void Balloon(string title, string text, ToolTipIcon icon)
     {
         tray.BalloonTipTitle = title;
@@ -637,17 +436,9 @@ public sealed class TrayApp : ApplicationContext
     private void Exit()
     {
         Log.Info("Выход");
-        var sessions = active.Values.ToList();
-        active.Clear();
+        controller.Dispose();
         UpdateLocalMute();
-        foreach (var s in sessions)
-        {
-            streamer.Remove(s);
-        }
-        Task.WaitAll([.. sessions.Select(s => Task.Run(s.Stop))], 3000);
         tray.Visible = false;
-        browser.Dispose();
-        streamer.Dispose();
         ExitThread();
     }
 

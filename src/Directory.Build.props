@@ -1,0 +1,13 @@
+<Project>
+  <!-- shared by all projects: one version for Windows and Linux -->
+  <PropertyGroup>
+    <Version>0.5.0</Version>
+    <Product>All2Play Audio</Product>
+    <Description>Streams the sound of this computer to AirPlay speakers</Description>
+    <Copyright>MIT License</Copyright>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>All2PlayAudio</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

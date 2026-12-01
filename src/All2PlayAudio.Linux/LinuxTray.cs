@@ -1,0 +1,359 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+
+namespace All2PlayAudio.Linux;
+
+/// <summary>
+/// The tray icon of the Linux version (StatusNotifierItem, shown by Cinnamon, KDE, XFCE; GNOME needs the
+/// AppIndicator extension) with its menu: devices, volume, sound source, options.
+/// </summary>
+public sealed class LinuxTray
+{
+    private static readonly Color IdleColor = Color.FromRgb(120, 120, 120);
+    private static readonly Color ActiveColor = Color.FromRgb(0, 122, 255);
+
+    private readonly IClassicDesktopStyleApplicationLifetime desktop;
+    private readonly Settings settings = Settings.Load();
+    private readonly PulseSource source;
+    private readonly StreamController controller;
+    private readonly TrayIcon tray;
+    private readonly WindowIcon idleIcon = MakeIcon(IdleColor);
+    private readonly WindowIcon activeIcon = MakeIcon(ActiveColor);
+    private readonly object pulseSync = new();
+    private string? defaultBefore;
+    private bool shutDown;
+
+    public LinuxTray(Application app, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        this.desktop = desktop;
+        Log.Verbose = settings.VerboseLog;
+        L.Set(settings.Language);
+        Log.Info($"{StreamController.AppTitle} {StreamController.AppVersion} запущен (Linux)");
+
+        source = new PulseSource(() => settings.SourceMode == "apps" ? Pulse.SinkMonitor : "@DEFAULT_MONITOR@");
+        controller = new StreamController(settings, source, a => Dispatcher.UIThread.Post(a))
+        {
+            Notify = (title, text, _) => Notify(title, text),
+            AskPassword = PasswordWindow.Ask,
+        };
+        controller.Changed += () =>
+        {
+            BuildMenu();
+            UpdateLocalMute();
+        };
+
+        tray = new TrayIcon
+        {
+            Icon = idleIcon,
+            ToolTipText = controller.Tooltip,
+            Menu = new NativeMenu(),
+            IsVisible = true,
+        };
+        tray.Menu.NeedsUpdate += (_, _) => controller.Browser.Refresh();
+        TrayIcon.SetIcons(app, [tray]);
+        BuildMenu();
+
+        Task.Run(() =>
+        {
+            if (!Pulse.Available(out var problem))
+            {
+                Log.Error(L.MissingTools(problem));
+                Notify(StreamController.AppTitle, L.MissingTools(problem));
+                return;
+            }
+            Pulse.EnsureSink();
+        });
+        controller.Start();
+    }
+
+    /// <summary>A desktop notification (notify-send, part of every Mint / Ubuntu desktop).</summary>
+    public static void Notify(string title, string text)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("notify-send") { UseShellExecute = false };
+            psi.ArgumentList.Add("--app-name=All2Play Audio");
+            psi.ArgumentList.Add(title);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                psi.ArgumentList.Add(text);
+            }
+            Process.Start(psi)?.Dispose();
+        }
+        catch
+        {
+            // no notification daemon
+        }
+    }
+
+    private static void Open(params string[][] commands)
+    {
+        foreach (var c in commands)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(c[0]) { UseShellExecute = false };
+                foreach (var a in c.Skip(1))
+                {
+                    psi.ArgumentList.Add(a);
+                }
+                Process.Start(psi)?.Dispose();
+                return;
+            }
+            catch
+            {
+                // not installed, try the next one
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    private static NativeMenuItem Item(string header, Action? click = null, bool? check = null, bool radio = false, bool enabled = true)
+    {
+        var item = new NativeMenuItem(header) { IsEnabled = enabled };
+        if (check != null)
+        {
+            item.ToggleType = radio ? NativeMenuItemToggleType.Radio : NativeMenuItemToggleType.CheckBox;
+            item.IsChecked = check.Value;
+        }
+        if (click != null)
+        {
+            item.Click += (_, _) => click();
+        }
+        return item;
+    }
+
+    private static NativeMenuItem Sub(string header, params NativeMenuItemBase[] items)
+    {
+        var menu = new NativeMenu();
+        foreach (var i in items)
+        {
+            menu.Add(i);
+        }
+        return new NativeMenuItem(header) { Menu = menu };
+    }
+
+    private void BuildMenu()
+    {
+        if (shutDown)
+        {
+            return;
+        }
+        var menu = tray.Menu!;
+        menu.Items.Clear();
+
+        menu.Add(Item(L.Devices, enabled: false));
+        var devices = controller.Devices;
+        if (devices.Count == 0)
+        {
+            menu.Add(Item(L.Searching, enabled: false));
+        }
+        foreach (var d in devices)
+        {
+            var device = d;
+            bool busy = controller.IsConnecting(d.Instance);
+            menu.Add(Item(busy ? $"{d.Name}  ({L.Connecting})" : d.Name, () => controller.Toggle(device),
+                check: controller.IsActive(d.Instance), enabled: !busy));
+        }
+        foreach (var d in controller.ActiveDevices.Where(a => devices.All(x => !x.Instance.Equals(a.Instance, StringComparison.OrdinalIgnoreCase))))
+        {
+            var device = d;
+            menu.Add(Item(d.Name, () => controller.Toggle(device), check: true));
+        }
+        menu.Add(new NativeMenuItemSeparator());
+
+        // volume: steps instead of a slider (a tray menu has no sliders on Linux)
+        var volume = new List<NativeMenuItemBase>();
+        for (int v = 100; v >= 0; v -= 10)
+        {
+            int value = v;
+            volume.Add(Item(v == 0 ? L.VolumeOff : $"{v} %", () => SetVolume(value), check: settings.Volume == v, radio: true));
+        }
+        menu.Add(Sub(settings.Volume == 0 ? L.VolumeOff : L.Volume(settings.Volume), [.. volume]));
+
+        bool sinkMode = settings.SourceMode == "apps";
+        menu.Add(Sub(L.SoundSource,
+            Item(L.AllSound, () => SetSourceMode("all"), check: !sinkMode, radio: true),
+            Item(L.SinkOnly, () => SetSourceMode("apps"), check: sinkMode, radio: true),
+            new NativeMenuItemSeparator(),
+            Item(L.SinkHint, enabled: false),
+            Item(L.OpenSoundSettings, () => Open(["pavucontrol"], ["cinnamon-settings", "sound"], ["gnome-control-center", "sound"]))));
+
+        var language = Sub(L.Language, [.. L.Languages.Select(code => (NativeMenuItemBase)Item(L.LanguageName(code), () =>
+        {
+            settings.Language = code;
+            settings.Save();
+            L.Set(code);
+            BuildMenu();
+        }, check: settings.Language == code, radio: true))]);
+        bool autostart = false;
+        try
+        {
+            autostart = Settings.Autostart;
+        }
+        catch
+        {
+            // not readable
+        }
+        menu.Add(Sub(L.Settings,
+            Item(L.MuteLocal, () => Toggle(() => settings.MuteLocal = !settings.MuteLocal, UpdateLocalMute), check: settings.MuteLocal),
+            Item(L.Reconnect, () => Toggle(() => settings.Reconnect = !settings.Reconnect), check: settings.Reconnect),
+            Item(L.AutoResume, () => Toggle(() => settings.AutoResume = !settings.AutoResume), check: settings.AutoResume),
+            Item(L.Autostart, () =>
+            {
+                try
+                {
+                    Settings.Autostart = !autostart;
+                }
+                catch (Exception e)
+                {
+                    Notify(L.AutostartTitle, e.Message);
+                }
+                BuildMenu();
+            }, check: autostart),
+            Item(L.VerboseLog, () => Toggle(() => settings.VerboseLog = Log.Verbose = !settings.VerboseLog), check: settings.VerboseLog),
+            language,
+            Item(L.OpenLog, () => Open(["xdg-open", Log.FilePath])),
+            Item(L.ForgetPasswords, () =>
+            {
+                settings.Passwords.Clear();
+                settings.Save();
+            })));
+        menu.Add(Item(L.StopAll, controller.StopAll));
+        menu.Add(Item(L.Exit, Exit));
+        menu.Add(new NativeMenuItemSeparator());
+        menu.Add(Item($"{StreamController.AppTitle} · {L.Version(StreamController.AppVersion)}", enabled: false));
+
+        tray.Icon = controller.IsStreaming ? activeIcon : idleIcon;
+        tray.ToolTipText = controller.Tooltip;
+    }
+
+    private void Toggle(Action change, Action? after = null)
+    {
+        change();
+        settings.Save();
+        after?.Invoke();
+        BuildMenu();
+    }
+
+    private void SetVolume(int v)
+    {
+        controller.SetVolume(v);
+        BuildMenu();
+    }
+
+    private void SetSourceMode(string mode)
+    {
+        settings.SourceMode = mode;
+        settings.Save();
+        Log.Info($"Источник: {(mode == "apps" ? "выход All2Play" : "весь звук")}");
+        UpdateLocalMute(); // the parec watcher follows within 2 s
+        BuildMenu();
+    }
+
+    /// <summary>
+    /// "Mute this PC" with all sound: while streaming, "All2Play" becomes the default output and the playing programs
+    /// move there (it has no speakers); afterwards the previous output comes back.
+    /// </summary>
+    private void UpdateLocalMute()
+    {
+        bool want = settings.MuteLocal && controller.IsStreaming && settings.SourceMode != "apps" && !shutDown;
+        Task.Run(() =>
+        {
+            lock (pulseSync)
+            {
+                if (want && defaultBefore == null)
+                {
+                    var current = Pulse.DefaultSink();
+                    if (current == null || current == Pulse.SinkName)
+                    {
+                        return;
+                    }
+                    defaultBefore = current;
+                    Pulse.SetDefaultSink(Pulse.SinkName);
+                    Pulse.MoveAllStreams(Pulse.SinkName);
+                    Log.Info($"Звук компьютера выключен: выход по умолчанию «All2Play» (был «{current}»)");
+                }
+                else if (!want && defaultBefore != null)
+                {
+                    Pulse.SetDefaultSink(defaultBefore);
+                    Pulse.MoveAllStreams(defaultBefore);
+                    Log.Info($"Звук компьютера снова на «{defaultBefore}»");
+                    defaultBefore = null;
+                }
+            }
+        });
+    }
+
+    private void Exit()
+    {
+        Log.Info("Выход");
+        desktop.Shutdown();
+    }
+
+    /// <summary>On exit: sessions down, the previous output back, the virtual output removed.</summary>
+    public void Shutdown()
+    {
+        if (shutDown)
+        {
+            return;
+        }
+        shutDown = true;
+        tray.IsVisible = false;
+        controller.Dispose();
+        lock (pulseSync)
+        {
+            if (defaultBefore != null)
+            {
+                Pulse.SetDefaultSink(defaultBefore);
+                Pulse.MoveAllStreams(defaultBefore);
+                defaultBefore = null;
+            }
+            Pulse.RemoveSink();
+        }
+    }
+
+    // ------------------------------------------------------------------ icon
+
+    /// <summary>The tray glyph (screen with a triangle), drawn at runtime: grey when idle, blue while streaming.</summary>
+    private static WindowIcon MakeIcon(Color color)
+    {
+        using var bitmap = new RenderTargetBitmap(new PixelSize(64, 64), new Vector(96, 96));
+        using (var ctx = bitmap.CreateDrawingContext())
+        {
+            var brush = new SolidColorBrush(color);
+            var pen = new Pen(brush, 6, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            var screen = new StreamGeometry();
+            using (var g = screen.Open())
+            {
+                g.BeginFigure(new Point(20, 46), false);
+                g.LineTo(new Point(8, 46));
+                g.LineTo(new Point(8, 8));
+                g.LineTo(new Point(56, 8));
+                g.LineTo(new Point(56, 46));
+                g.LineTo(new Point(44, 46));
+                g.EndFigure(false);
+            }
+            ctx.DrawGeometry(null, pen, screen);
+            var triangle = new StreamGeometry();
+            using (var g = triangle.Open())
+            {
+                g.BeginFigure(new Point(32, 34), true);
+                g.LineTo(new Point(50, 60));
+                g.LineTo(new Point(14, 60));
+                g.EndFigure(true);
+            }
+            ctx.DrawGeometry(brush, null, triangle);
+        }
+        var stream = new MemoryStream();
+        bitmap.Save(stream);
+        stream.Position = 0;
+        return new WindowIcon(stream);
+    }
+}

@@ -6,6 +6,9 @@ public interface IPcmSource : IDisposable
     void Start();
     void Stop();
     void Read(short[] pcm);
+
+    /// <summary>For the status line of the log: what is captured.</summary>
+    string Status() => "весь звук";
 }
 
 /// <summary>A sine (for the test mode).</summary>

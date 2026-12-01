@@ -88,7 +88,7 @@ public sealed class Streamer : IDisposable
     /// <summary>Every 30 s: what went out (level, silent packets), what the capture got, how each device is.</summary>
     private void LogStatus()
     {
-        string capture = source is SwitchableSource { UsesApps: true } sw ? sw.Apps.Status() : "весь звук";
+        string capture = source.Status();
         RaopSession[] current;
         lock (sync)
         {
@@ -108,7 +108,10 @@ public sealed class Streamer : IDisposable
 
     private void Run()
     {
-        timeBeginPeriod(1);
+        if (OperatingSystem.IsWindows())
+        {
+            timeBeginPeriod(1); // 1 ms sleeps (Linux has them anyway)
+        }
         try
         {
             var pcm = new short[Alac.FrameLength * 2];
@@ -184,7 +187,10 @@ public sealed class Streamer : IDisposable
         }
         finally
         {
-            timeEndPeriod(1);
+            if (OperatingSystem.IsWindows())
+            {
+                timeEndPeriod(1);
+            }
         }
     }
 

@@ -1,26 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- The Windows tray app (WinForms, WASAPI capture); version and common settings: ..\Directory.Build.props -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>All2PlayAudio</AssemblyName>
-    <RootNamespace>All2PlayAudio</RootNamespace>
-    <Version>0.4.0</Version>
-    <Product>All2Play Audio</Product>
-    <Description>Streams Windows sound to AirPlay speakers</Description>
-    <Copyright>MIT License</Copyright>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\All2Play.Core\All2Play.Core.csproj" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
-    <PackageReference Include="NAudio.Core" Version="2.2.1" />
   </ItemGroup>
 
 </Project>

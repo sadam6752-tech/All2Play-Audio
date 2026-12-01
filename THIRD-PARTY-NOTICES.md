@@ -23,10 +23,16 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## Avalonia (Linux version, 11.3)
+
+https://github.com/AvaloniaUI/Avalonia — MIT License, © .NET Foundation and Contributors. The Linux program file
+also contains its dependencies SkiaSharp and HarfBuzzSharp (MIT License, © Microsoft Corporation), Skia
+(BSD-3-Clause, © Google), HarfBuzz (MIT-style "Old MIT" license) and Tmds.DBus (MIT License, © Tom Deseyn).
+
 ## .NET runtime
 
-The installer contains a self-contained .NET 10 runtime (MIT License, © .NET Foundation and Contributors,
-https://github.com/dotnet/runtime).
+The Windows setup and the Linux program file contain a self-contained .NET 10 runtime (MIT License, © .NET Foundation
+and Contributors, https://github.com/dotnet/runtime).
 
 ## Trademarks
 

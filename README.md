@@ -1,7 +1,7 @@
 # All2Play Audio
 
-Stream the sound of your Windows PC to AirPlay speakers and receivers on your network — all of it, or only the
-programs you choose (Spotify, Firefox, …) while the rest stays on the PC.
+Stream the sound of your computer to AirPlay speakers and receivers on your network — all of it, or only the
+programs you choose (Spotify, Firefox, …) while the rest stays on the computer. For **Windows** and **Linux**.
 
 A small tray app, no driver. Works with AirPlay 1 (RAOP) and AirPlay 2 receivers, several at once and in sync.
 
@@ -14,20 +14,26 @@ A small tray app, no driver. Works with AirPlay 1 (RAOP) and AirPlay 2 receivers
 - Finds AirPlay receivers on the local network (own mDNS implementation)
 - AirPlay 1 (RSA/AES) and AirPlay 2 (transient pairing, ChaCha20-Poly1305), chosen automatically and remembered
 - Several receivers at the same time, playing in sync
-- **Sound source**: everything Windows plays, or only selected programs. Selected programs can be moved to an unused
-  output (e.g. S/PDIF or the HDMI of a monitor) while streaming, so they are heard only on the speakers and system
-  sounds stay on the PC
-- AirPlay volume slider, optional muting of the PC while streaming
+- **Sound source**: everything the computer plays, or only selected programs, which are then heard on the AirPlay
+  speakers only while system sounds stay on the computer
+  - Windows: the selected programs are moved to an unused output (e.g. S/PDIF or the HDMI of a monitor) while
+    streaming
+  - Linux: a virtual output **All2Play** appears in the sound settings; whatever is sent there goes to AirPlay
+- AirPlay volume, optional muting of the computer while streaming
 - Reconnects to the last receivers on start; reconnects a receiver that stops playing by itself
 - Interface in English, German and Russian
 
 ## Requirements
 
-- Windows 10 version 2004 or newer, Windows 11 (64 bit)
+- **Windows** 10 version 2004 or newer, Windows 11 (64 bit)
+- **Linux** x64 with PulseAudio or PipeWire and a tray that shows StatusNotifier icons (Linux Mint, Ubuntu, KDE,
+  XFCE; on GNOME the *AppIndicator* extension), plus `pactl` / `parec` (`sudo apt install pulseaudio-utils`)
 - Receivers with AirPlay 1, or AirPlay 2 receivers that accept "transient" pairing (most speakers and AV receivers;
   on an Apple TV set *AirPlay → Allow access: Everyone*). Receivers that need a HomeKit login are not supported.
 
 ## Install
+
+### Windows
 
 Download `All2PlayAudio-Setup-<version>.exe` from [Releases](../../releases) and run it. The setup installs to
 `C:\Program Files\All2Play Audio`, can start the app with Windows and adds a Windows Firewall rule (needed for the
@@ -37,47 +43,67 @@ The exe is not code-signed, so Windows SmartScreen may warn on the first start (
 
 Silent install: `All2PlayAudio-Setup-<version>.exe /VERYSILENT /TASKS="autostart,firewall"`
 
+### Linux
+
+Download `All2PlayAudio-<version>-linux-x64.tar.gz` from [Releases](../../releases), then:
+
+```sh
+tar -xzf All2PlayAudio-*-linux-x64.tar.gz
+sh all2play-audio-*/install.sh
+```
+
+It installs for the current user (no root) to `~/.local/opt/all2play-audio` with a menu entry, and starts it.
+Removal: `sh ~/.local/opt/all2play-audio/uninstall.sh` (`--purge` also removes the settings).
+
+If the firewall `ufw` is switched on, allow the local network, e.g. `sudo ufw allow from 192.168.0.0/16`.
+
 ## Use
 
-Click the tray icon (left or right button) and choose a receiver; click it again to stop. In the menu:
+Click the tray icon and choose a receiver; click it again to stop. In the menu:
 
 - **AirPlay volume** — the volume on the receivers. Leave the player in the program at 100 % and set the volume here.
-- **Sound source** — all sound, or selected programs (programs that are playing are listed). *Output that can be
-  sacrificed* is the unused output the selected programs are moved to while streaming (it is muted meanwhile).
-- **Settings** — mute this PC while streaming, reconnect on start, reconnect a device that stops by itself, start
-  with Windows, language, verbose log, open log, forget passwords.
+- **Sound source**
+  - Windows: all sound, or selected programs (programs that are playing are listed). *Output that can be
+    sacrificed* is the unused output the selected programs are moved to while streaming (it is muted meanwhile).
+  - Linux: all sound, or only what goes to the output **All2Play**. Send a program there in the sound settings
+    (tab *Applications*) or in `pavucontrol`.
+- **Settings** — mute this computer while streaming, reconnect on start, reconnect a device that stops by itself,
+  start with the system, language, verbose log, open log, forget passwords.
 
-Settings and log: `%APPDATA%\All2PlayAudio` (the log starts new on each start and is limited to 2 × 5 MB).
+Settings and log: `%APPDATA%\All2PlayAudio` on Windows, `~/.config/All2PlayAudio` on Linux (the log starts new on
+each start and is limited to 2 × 5 MB).
 
 ## Build
 
-Needs the .NET 10 SDK and, for the setup, Inno Setup 6:
+Needs the .NET 10 SDK; the Windows setup also Inno Setup 6. Both packages are built on Windows:
 
 ```powershell
 winget install Microsoft.DotNet.SDK.10
 winget install JRSoftware.InnoSetup
 .\build-installer.ps1          # → dist\All2PlayAudio-Setup-<version>.exe
+.\build-linux.ps1              # → dist\All2PlayAudio-<version>-linux-x64.tar.gz
 ```
 
-The icon is made by `tools\make-icon.ps1`.
+The icon is made by `tools\make-icon.ps1`. The version for both is in `src\Directory.Build.props`.
 
 ## How it works
 
 | Part | Files |
 |---|---|
-| Device discovery (mDNS `_raop._tcp`) | `Discovery/MdnsBrowser.cs`, `DnsMessage.cs` |
-| Capture of all sound (WASAPI loopback, follows the default device), 44.1 kHz | `Audio/LoopbackSource.cs`, `JitterBuffer.cs` |
-| Capture of single programs (process loopback) and moving them to another output | `Audio/AppsSource.cs`, `ProcessLoopback.cs`, `AppRouting.cs` |
-| Pacing: one ALAC frame every 352 samples to all receivers with the same RTP time | `Streamer.cs` |
-| AirPlay 1: RTSP, RTP, RSA/AES, sync, timing, resending lost packets | `Raop/RaopSession.cs`, `RaopCrypto.cs`, `RtspClient.cs` |
-| AirPlay 2: SRP pairing, encrypted RTSP, binary plists, event channel, "now playing" | `Raop/Srp.cs`, `HapStream.cs`, `BinaryPlist.cs`, `Tlv8.cs` |
+| Shared by both: devices, connecting, reconnecting | `src/All2Play.Core/StreamController.cs` |
+| Device discovery (mDNS `_raop._tcp`) | `src/All2Play.Core/Discovery/` |
+| Pacing: one ALAC frame every 352 samples to all receivers with the same RTP time | `src/All2Play.Core/Streamer.cs` |
+| AirPlay 1: RTSP, RTP, RSA/AES, sync, timing, resending lost packets | `src/All2Play.Core/Raop/RaopSession.cs`, `RaopCrypto.cs`, `RtspClient.cs` |
+| AirPlay 2: SRP pairing, encrypted RTSP, binary plists, event channel, "now playing" | `src/All2Play.Core/Raop/Srp.cs`, `HapStream.cs`, `BinaryPlist.cs`, `Tlv8.cs` |
+| Windows: tray (WinForms), WASAPI loopback, process loopback, moving programs to another output | `src/All2PlayAudio/` |
+| Linux: tray (Avalonia), capture with `parec`, the virtual output via `pactl` | `src/All2PlayAudio.Linux/` |
 
 The AirPlay buffer gives about 2 seconds of delay: fine for music, but the sound of a video lags behind.
 
-Moving single programs to another output uses an undocumented Windows interface (the same one the volume mixer of
-Windows and EarTrumpet use); a Windows update may change it.
+On Windows, moving single programs to another output uses an undocumented Windows interface (the same one the volume
+mixer of Windows and EarTrumpet use); a Windows update may change it.
 
-## Test and diagnostics
+## Test and diagnostics (Windows)
 
 ```powershell
 All2PlayAudio.exe --list 5                          # devices found → log-test.txt

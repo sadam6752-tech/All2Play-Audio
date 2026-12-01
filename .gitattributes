@@ -1,0 +1,5 @@
+* text=auto
+# shell scripts must keep LF line endings, or sh fails on Linux
+*.sh text eol=lf
+*.ico binary
+*.png binary
