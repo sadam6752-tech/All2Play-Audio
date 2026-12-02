@@ -21,7 +21,8 @@ public sealed class LinuxTray
     private readonly Settings settings = Settings.Load();
     private readonly PulseSource source;
     private readonly StreamController controller;
-    private readonly TrayIcon tray;
+    private readonly TrayIcon? tray;
+    private readonly NativeMenu rootMenu = new();
     private readonly WindowIcon idleIcon = MakeIcon(IdleColor);
     private readonly WindowIcon activeIcon = MakeIcon(ActiveColor);
     private readonly object pulseSync = new();
@@ -56,21 +57,23 @@ public sealed class LinuxTray
             UpdateRouting();
         };
 
-        tray = new TrayIcon
-        {
-            Icon = idleIcon,
-            ToolTipText = controller.Tooltip,
-            Menu = new NativeMenu(),
-            IsVisible = true,
-        };
-        tray.Menu.NeedsUpdate += (_, _) =>
+        // the whole menu (with all submenus) exists before the icon is handed to the panel: submenus added after
+        // that were shown empty (a thin bar) by the panel the first time
+        BuildMenu();
+        rootMenu.NeedsUpdate += (_, _) =>
         {
             controller.Browser.Refresh();
             Task.Run(ApplyRouting); // also refreshes the list of playing programs
         };
+        tray = new TrayIcon
+        {
+            Icon = idleIcon,
+            ToolTipText = controller.Tooltip,
+            Menu = rootMenu,
+            IsVisible = true,
+        };
         tray.Clicked += (_, _) => ShowVolume(); // left click: the volume slider (right click: the menu)
         TrayIcon.SetIcons(app, [tray]);
-        BuildMenu();
 
         Task.Run(() =>
         {
@@ -242,7 +245,7 @@ public sealed class LinuxTray
         {
             return;
         }
-        var menu = tray.Menu!;
+        var menu = rootMenu;
         if (volumeItem == null)
         {
             volumeItem = new NativeMenuItem { Menu = volumeMenu };
@@ -403,8 +406,11 @@ public sealed class LinuxTray
             }),
         ]);
 
-        tray.Icon = controller.IsStreaming ? activeIcon : idleIcon;
-        tray.ToolTipText = controller.Tooltip;
+        if (tray != null)
+        {
+            tray.Icon = controller.IsStreaming ? activeIcon : idleIcon;
+            tray.ToolTipText = controller.Tooltip;
+        }
     }
 
     private void Toggle(Action change, Action? after = null)
@@ -481,7 +487,10 @@ public sealed class LinuxTray
             return;
         }
         shutDown = true;
-        tray.IsVisible = false;
+        if (tray != null)
+        {
+            tray.IsVisible = false;
+        }
         routeTimer?.Dispose();
         subscription.Cancel();
         routeActive = false;
