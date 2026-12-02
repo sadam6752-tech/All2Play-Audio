@@ -88,8 +88,24 @@ public sealed class LinuxTray
         UpdateRouting();
         routeTimer = new System.Threading.Timer(_ => ApplyRouting(), null, 3000, 3000);
         Pulse.Subscribe(() => Task.Run(ApplyRouting), subscription.Token);
+        // an update replaced the program file: end and start the new version (it reconnects the last devices)
+        updateWatch = new System.Threading.Timer(_ =>
+        {
+            if (Program.ProgramFileReplaced())
+            {
+                updateWatch?.Dispose();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    Log.Info("Программа обновлена — перезапуск");
+                    Program.RestartAfterExit = true;
+                    Exit();
+                });
+            }
+        }, null, 10_000, 10_000);
         controller.Start();
     }
+
+    private System.Threading.Timer? updateWatch;
 
     /// <summary>What the routing timer works with (read off the UI thread).</summary>
     private void UpdateRouting()
@@ -492,6 +508,7 @@ public sealed class LinuxTray
             tray.IsVisible = false;
         }
         routeTimer?.Dispose();
+        updateWatch?.Dispose();
         subscription.Cancel();
         routeActive = false;
         ApplyRouting(); // the selected programs back to the normal output
