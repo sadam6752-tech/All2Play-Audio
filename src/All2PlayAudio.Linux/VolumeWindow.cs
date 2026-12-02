@@ -17,9 +17,11 @@ public sealed class VolumeWindow : Window
     private VolumeWindow(int volume, Action<int> apply)
     {
         Title = L.Volume(volume);
+        // a fixed size, so the place in the corner can be worked out before the window is shown
         Width = 320;
-        SizeToContent = SizeToContent.Height;
+        Height = 90;
         CanResize = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
         Topmost = true;
         ShowInTaskbar = false;
         SystemDecorations = SystemDecorations.BorderOnly;
@@ -76,17 +78,30 @@ public sealed class VolumeWindow : Window
         };
         Opened += (_, _) =>
         {
-            // lower right corner of the screen, above the panel
-            if (Screens.Primary is { } screen)
-            {
-                var area = screen.WorkingArea;
-                double scale = screen.Scaling;
-                Position = new PixelPoint(
-                    area.Right - (int)(Bounds.Width * scale) - 12,
-                    area.Bottom - (int)(Bounds.Height * scale) - 12);
-            }
+            PlaceNearPanel(); // again, for window managers that placed it themselves
             slider.Focus();
         };
+    }
+
+    /// <summary>
+    /// In the corner next to the panel with the tray: lower right when the panel is at the bottom (Cinnamon), upper
+    /// right when it is at the top (XFCE, GNOME). Set before the window is shown, or the window manager places it.
+    /// </summary>
+    private void PlaceNearPanel()
+    {
+        if (Screens.Primary is not { } screen)
+        {
+            return;
+        }
+        var area = screen.WorkingArea;
+        var full = screen.Bounds;
+        double scale = screen.Scaling;
+        int w = (int)(Width * scale), h = (int)(Height * scale), gap = (int)(8 * scale);
+        bool panelOnTop = area.Y > full.Y;
+        bool panelOnLeft = area.X > full.X && area.Width < full.Width && area.Height == full.Height;
+        int x = panelOnLeft ? area.X + gap : area.Right - w - gap;
+        int y = panelOnTop ? area.Y + gap : area.Bottom - h - gap;
+        Position = new PixelPoint(x, y);
     }
 
     private static string Label(int v) => v == 0 ? L.VolumeOff : L.Volume(v);
@@ -100,6 +115,7 @@ public sealed class VolumeWindow : Window
             return;
         }
         open = new VolumeWindow(volume, apply);
+        open.PlaceNearPanel();
         open.Show();
         open.Activate();
     }
