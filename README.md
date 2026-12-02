@@ -26,8 +26,9 @@ A small tray app, no driver. Works with AirPlay 1 (RAOP) and AirPlay 2 receivers
 ## Requirements
 
 - **Windows** 10 version 2004 or newer, Windows 11 (64 bit)
-- **Linux** x64 with PulseAudio or PipeWire and a tray that shows StatusNotifier icons (Linux Mint, Ubuntu, KDE,
-  XFCE; on GNOME the *AppIndicator* extension), plus `pactl` / `parec` (`sudo apt install pulseaudio-utils`)
+- **Linux** x64 or arm64 (e.g. Raspberry Pi 4/5 with a desktop) with PulseAudio or PipeWire and a tray that shows
+  StatusNotifier icons (Linux Mint, Ubuntu, Debian, KDE, XFCE; on GNOME the *AppIndicator* extension), plus
+  `pactl` / `parec` — the installers check and install these
 - Receivers with AirPlay 1, or AirPlay 2 receivers that accept "transient" pairing (most speakers and AV receivers;
   on an Apple TV set *AirPlay → Allow access: Everyone*). Receivers that need a HomeKit login are not supported.
 
@@ -43,16 +44,29 @@ The exe is not code-signed, so Windows SmartScreen may warn on the first start (
 
 Silent install: `All2PlayAudio-Setup-<version>.exe /VERYSILENT /TASKS="autostart,firewall"`
 
-### Linux
+### Linux: Debian, Ubuntu, Mint, Kali, Raspberry Pi OS
 
-Download `All2PlayAudio-<version>-linux-x64.tar.gz` from [Releases](../../releases), then:
+Download `all2play-audio_<version>_amd64.deb` (or `_arm64.deb` for ARM) from [Releases](../../releases), then:
 
 ```sh
-tar -xzf All2PlayAudio-*-linux-x64.tar.gz
+sudo apt install ./all2play-audio_*_amd64.deb
+```
+
+`apt` installs `pulseaudio-utils` with it. The program is then in the menu (*All2Play Audio*) and in `/usr/bin`.
+Removal: `sudo apt remove all2play-audio`.
+
+### Linux: any other distribution
+
+Download `All2PlayAudio-<version>-linux-x64.tar.gz` (or `-linux-arm64`) from [Releases](../../releases), then:
+
+```sh
+tar -xzf All2PlayAudio-*-linux-*.tar.gz
 sh all2play-audio-*/install.sh
 ```
 
-It installs for the current user (no root) to `~/.local/opt/all2play-audio` with a menu entry, and starts it.
+The script recognises the distribution (Debian/Ubuntu, Fedora, Arch, openSUSE families), offers to install what is
+missing (`pactl` / `parec`, `notify-send`, on GNOME the AppIndicator extension for the tray icon) and installs the
+program for the current user to `~/.local/opt/all2play-audio` with a menu entry, then starts it.
 Removal: `sh ~/.local/opt/all2play-audio/uninstall.sh` (`--purge` also removes the settings).
 
 If the firewall `ufw` is switched on, allow the local network, e.g. `sudo ufw allow from 192.168.0.0/16`.
@@ -81,7 +95,7 @@ Needs the .NET 10 SDK; the Windows setup also Inno Setup 6. Both packages are bu
 winget install Microsoft.DotNet.SDK.10
 winget install JRSoftware.InnoSetup
 .\build-installer.ps1          # → dist\All2PlayAudio-Setup-<version>.exe
-.\build-linux.ps1              # → dist\All2PlayAudio-<version>-linux-x64.tar.gz
+.\build-linux.ps1              # → dist\*.tar.gz and dist\*.deb for x64 and arm64 (needs PowerShell 7)
 ```
 
 The icon is made by `tools\make-icon.ps1`. The version for both is in `src\Directory.Build.props`.

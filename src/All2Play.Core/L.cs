@@ -17,6 +17,14 @@ public static class L
     private static string Detect()
     {
         var c = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        if (CultureInfo.CurrentUICulture.Name.Length == 0)
+        {
+            // invariant mode (Linux build without ICU): the language of the session, e.g. LANG=de_DE.UTF-8
+            var env = new[] { "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE" }
+                .Select(Environment.GetEnvironmentVariable)
+                .FirstOrDefault(v => !string.IsNullOrEmpty(v) && v != "C" && v != "POSIX");
+            c = env != null && env.Length >= 2 ? env[..2].ToLowerInvariant() : "en";
+        }
         return c is "ru" or "de" ? c : "en";
     }
 

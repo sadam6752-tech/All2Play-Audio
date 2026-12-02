@@ -27,8 +27,9 @@
 ## Требования
 
 - **Windows** 10 версии 2004 или новее, Windows 11 (64 бита)
-- **Linux** x64 с PulseAudio или PipeWire и треем, который показывает значки StatusNotifier (Linux Mint, Ubuntu, KDE,
-  XFCE; в GNOME — расширение *AppIndicator*), плюс `pactl` / `parec` (`sudo apt install pulseaudio-utils`)
+- **Linux** x64 или arm64 (например, Raspberry Pi 4/5 с рабочим столом) с PulseAudio или PipeWire и треем, который
+  показывает значки StatusNotifier (Linux Mint, Ubuntu, Debian, KDE, XFCE; в GNOME — расширение *AppIndicator*), плюс
+  `pactl` / `parec` — установщики проверяют и ставят их сами
 - Приёмники с AirPlay 1 или приёмники AirPlay 2, принимающие transient-сопряжение (большинство колонок и ресиверов;
   на Apple TV: *AirPlay → Доступ: Все*). Приёмники, требующие входа через HomeKit, не поддерживаются.
 
@@ -42,17 +43,30 @@
 
 Exe не подписан, поэтому SmartScreen при первом запуске может предупредить (*Подробнее → Выполнить в любом случае*).
 
-### Linux
+### Linux: Debian, Ubuntu, Mint, Kali, Raspberry Pi OS
 
-Скачайте `All2PlayAudio-<версия>-linux-x64.tar.gz` в разделе [Releases](../../releases), затем:
+Скачайте `all2play-audio_<версия>_amd64.deb` (для ARM — `_arm64.deb`) в разделе [Releases](../../releases), затем:
 
 ```sh
-tar -xzf All2PlayAudio-*-linux-x64.tar.gz
+sudo apt install ./all2play-audio_*_amd64.deb
+```
+
+`apt` сам поставит `pulseaudio-utils`. Программа появится в меню (*All2Play Audio*) и в `/usr/bin`.
+Удаление: `sudo apt remove all2play-audio`.
+
+### Linux: другие дистрибутивы
+
+Скачайте `All2PlayAudio-<версия>-linux-x64.tar.gz` (или `-linux-arm64`) в разделе [Releases](../../releases), затем:
+
+```sh
+tar -xzf All2PlayAudio-*-linux-*.tar.gz
 sh all2play-audio-*/install.sh
 ```
 
-Программа ставится для текущего пользователя (без root) в `~/.local/opt/all2play-audio`, появляется в меню и сразу
-запускается. Удаление: `sh ~/.local/opt/all2play-audio/uninstall.sh` (с `--purge` удаляются и настройки).
+Скрипт определяет дистрибутив (семейства Debian/Ubuntu, Fedora, Arch, openSUSE), предлагает поставить недостающее
+(`pactl` / `parec`, `notify-send`, в GNOME — расширение AppIndicator для значка в трее) и устанавливает программу для
+текущего пользователя в `~/.local/opt/all2play-audio` с ярлыком в меню, затем запускает её.
+Удаление: `sh ~/.local/opt/all2play-audio/uninstall.sh` (с `--purge` удаляются и настройки).
 
 Если включён брандмауэр `ufw`, разрешите локальную сеть, например `sudo ufw allow from 192.168.0.0/16`.
 
@@ -75,8 +89,7 @@ sh all2play-audio-*/install.sh
 ## Сборка
 
 Нужен .NET 10 SDK, для установщика Windows ещё Inno Setup 6. Оба пакета собираются в Windows:
-`.\build-installer.ps1` → `dist\All2PlayAudio-Setup-<версия>.exe`, `.\build-linux.ps1` →
-`dist\All2PlayAudio-<версия>-linux-x64.tar.gz`.
+`.\build-installer.ps1` → `dist\All2PlayAudio-Setup-<версия>.exe`, `.\build-linux.ps1` → `dist\*.tar.gz` и `dist\*.deb` для x64 и arm64 (нужен PowerShell 7).
 
 ## Лицензия
 
